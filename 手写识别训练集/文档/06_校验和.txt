@@ -1,0 +1,7 @@
+# 交付文件 SHA-256 校验和（2026-11-19）
+
+9d26a8ffb9e14a87ea3e1e8225aacccf1d07db53b6ce3a308d6b71c69692bbf9  models/latin_cnn.pt
+a173f831e264383c19e42f0c8a76117a3f9031ab1647d99e9ed2571009422bf5  models/latin_cnn_cap8000.pt
+9325faab42d4332748f99f0c52709e015ec1e4f418f2ba0fb5df4bd9b3f9fb31  models/chinese_cnn.pt
+9d26a8ffb9e14a87ea3e1e8225aacccf1d07db53b6ce3a308d6b71c69692bbf9  models/latin_cnn_thick.pt
+ba0dd831796f3cc2f6fb9683ce6118da4dfa6a324168117b056f5ee1c7702b44  requirements.txt

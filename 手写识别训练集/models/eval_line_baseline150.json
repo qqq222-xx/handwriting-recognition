@@ -1,0 +1,47 @@
+{
+  "task": "auto",
+  "gap": 0.18,
+  "tta": true,
+  "ablate": [
+    "ctx",
+    "cjk",
+    "digits"
+  ],
+  "seed": 2024,
+  "kinds": [
+    "chinese",
+    "latin",
+    "mixed"
+  ],
+  "lines_per_kind": 150,
+  "stat": {
+    "chinese": {
+      "lines": 150,
+      "chars": 675,
+      "char_ok": 635,
+      "line_ok": 124,
+      "seg_bad": 7
+    },
+    "latin": {
+      "lines": 150,
+      "chars": 690,
+      "char_ok": 532,
+      "line_ok": 45,
+      "seg_bad": 0
+    },
+    "mixed": {
+      "lines": 150,
+      "chars": 682,
+      "char_ok": 590,
+      "line_ok": 84,
+      "seg_bad": 3
+    }
+  },
+  "total": {
+    "lines": 450,
+    "chars": 2047,
+    "char_ok": 1757,
+    "line_ok": 253,
+    "seg_bad": 10
+  }
+}

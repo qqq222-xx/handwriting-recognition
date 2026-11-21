@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>手写识别</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app">
+    <!-- 顶部标题栏 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">✍️</div>
+        <div>
+          <h1>手写识别</h1>
+          <p>写一个字、写一整行都行 · 中英文通用 · 改一次就自动学会</p>
+        </div>
+      </div>
+      <div class="top-right">
+        <div class="learn-badge" id="learnBadge" hidden></div>
+        <div class="status-pill" id="modelStatus">正在加载模型…</div>
+      </div>
+    </header>
+
+    <main class="main">
+      <!-- 左：画板（不区分单字和整句，写多长都行） -->
+      <section class="card draw-card">
+        <div class="card-head">
+          <h2>写在这里</h2>
+          <span class="hint">一个字或一整行都行，中文、字母、数字可以混着写</span>
+        </div>
+
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="board" width="1000" height="300"></canvas>
+          <div class="canvas-tip" id="canvasTip">在这里写 ✍️</div>
+        </div>
+
+        <div class="toolbar">
+          <button class="btn primary" id="btnRecognize">识别 <kbd>Enter</kbd></button>
+          <button class="btn" id="btnClear">清空</button>
+          <button class="btn" id="btnUndo" title="撤销上一笔（Ctrl+Z）" disabled>↶ 撤销</button>
+          <button class="btn" id="btnRedo" title="重做（Ctrl+Y）" disabled>↷ 重做</button>
+          <button class="btn" id="btnOpen">打开图片…</button>
+
+          <div class="tool-group">
+            <select class="select" id="langSelect">
+              <option value="auto">中英文自动</option>
+              <option value="chinese">只认汉字</option>
+              <option value="latin">只认字母数字</option>
+            </select>
+            <label class="slider" title="切分不准时拖一拖；汉字行会自动校正字距">
+              字间距
+              <input type="range" id="gapRange" min="4" max="30" value="18">
+              <span id="gapValue">18%</span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- 右：结果 -->
+      <section class="card result-card">
+        <div class="card-head">
+          <h2>识别结果</h2>
+          <span class="hint" id="elapsed"></span>
+        </div>
+
+        <div class="sentence" id="sentence">
+          <span class="empty">写完点“识别”，认错的字点一下就能改</span>
+        </div>
+
+        <div class="sentence-actions" id="sentenceActions" hidden>
+          <button class="btn small" id="btnCopy">复制文字</button>
+          <span class="hint" id="charCount"></span>
+        </div>
+
+        <!-- 点某个字之后弹出的改正面板 -->
+        <div class="detail" id="detail" hidden>
+          <div class="detail-head">
+            <img class="detail-crop" id="detailCrop" alt="这个字">
+            <div>
+              <div class="detail-title" id="detailTitle">改正这个字</div>
+              <div class="detail-sub" id="detailSub"></div>
+            </div>
+          </div>
+          <div class="candidates" id="candidates"></div>
+          <div class="detail-row">
+            <input class="input" id="manualLabel" maxlength="2" placeholder="或者输入正确的字">
+            <button class="btn small primary" id="btnApplyManual">确定</button>
+            <button class="btn small" id="btnDeleteChar">删除这个字</button>
+          </div>
+        </div>
+
+        <div class="learn-panel">
+          <div class="learn-line">
+            <span class="dot learn-dot"></span>
+            <span id="learnText">改正过的字会自动学会</span>
+            <button class="btn small" id="btnSelfopt" title="用验证集自动比较各模型的权重">自优化</button>
+          </div>
+          <div class="hint" id="learnHint">
+            点上面认错的字改成正确的。攒够 2 个改动，软件会在后台自动学习，
+            不用你点任何按钮；学完当前这句话会自动用新模型重认一遍。
+            启动时软件还会在后台用验证集自动选择模型组合与权重（也可以点“自优化”重跑）。
+          </div>
+        </div>
+
+        <!-- 训练模块：写一个字 -> 模型初判 -> 人工核对标签 -> 保存 -> 显式训练 -->
+        <details class="train-panel" id="trainPanel">
+          <summary>训练模块 · 人工校验样本</summary>
+          <div class="train-body">
+            <div class="train-row">
+              <select class="select" id="trainTask">
+                <option value="latin">数字·字母</option>
+                <option value="chinese">汉字</option>
+              </select>
+              <input class="input train-input" id="trainLabel" maxlength="2"
+                     placeholder="正确的结果" autocomplete="off">
+              <button class="btn small" id="btnTrainGuess">让模型猜</button>
+            </div>
+            <div class="candidates train-cands" id="trainCands"></div>
+            <div class="train-row">
+              <button class="btn small primary" id="btnSaveSample">校验并保存样本</button>
+              <button class="btn small" id="btnTrainStart">开始训练</button>
+              <span class="hint" id="trainStat">已收集 0 张</span>
+            </div>
+            <div class="hint" id="trainStatus">
+              在画板写一个字（一次只写一个）→ 核对/填入正确结果 → 保存 →
+              重复收集后点“开始训练”。它用你核对过的样本微调模型，并在原测试集上验收。
+            </div>
+          </div>
+        </details>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span id="footerTip">模型第一次加载需要几秒钟</span>
+      <span class="version" id="versionInfo">PyTorch · CNN · 48×48</span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+# 忽略规则：仓库里只放「代码 + 文档 + 生产模型」，不放 2.4 GB 数据集
+
+# ---- 数据集 ----
+# CASIA-HWDB 使用条款不允许再分发；EMNIST/MNIST 也能通过脚本重新下载
+# 例外：类别表（classes.json）很小，且是理解模型输出顺序的必要信息
+手写识别训练集/dataset/*
+!手写识别训练集/dataset/*/classes.json
+
+# ---- 原始数据与半截下载 ----
+hwr_raw/
+hwr_raw_半截下载_可删/
+
+# ---- 提交包与压缩包（体积大，且是衍生副本）----
+手写识别训练集.zip
+手写识别训练集_提交包/
+_新包/
+*.zip
+
+# ---- 课程材料（老师提供的题目文件，不宜公开再分发）----
+人工智能基础_26271_期末考核及要求.docx
+
+# ---- 实验中间模型（生产模型单独放行，见下）----
+手写识别训练集/models/*.pt
+手写识别训练集/models/backup_old/
+!手写识别训练集/models/latin_cnn.pt
+!手写识别训练集/models/latin_cnn_cap8000.pt
+!手写识别训练集/models/chinese_cnn.pt
+
+# ---- 运行时产物 ----
+__pycache__/
+*.pyc
+手写识别训练集/userdata/
+手写识别训练集/app_smoke.log
+手写识别训练集/*.log
+tools/*.log
+tools/*.err
+
+# ---- DSH / 工具链本地目录 ----
+.memsearch/
+.cache/

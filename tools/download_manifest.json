@@ -1,0 +1,224 @@
+[
+ {
+  "repo": "ylecun/mnist",
+  "path": "mnist/train-00000-of-00001.parquet",
+  "dest": "mnist_train.parquet",
+  "size": 15561616
+ },
+ {
+  "repo": "ylecun/mnist",
+  "path": "mnist/test-00000-of-00001.parquet",
+  "dest": "mnist_test.parquet",
+  "size": 2595890
+ },
+ {
+  "repo": "Royc30ne/emnist-byclass",
+  "path": "emnist-byclass-train-images-idx3-ubyte.gz",
+  "dest": "emnist_byclass/emnist-byclass-train-images-idx3-ubyte.gz",
+  "size": 173367313
+ },
+ {
+  "repo": "Royc30ne/emnist-byclass",
+  "path": "emnist-byclass-train-labels-idx1-ubyte.gz",
+  "dest": "emnist_byclass/emnist-byclass-train-labels-idx1-ubyte.gz",
+  "size": 491603
+ },
+ {
+  "repo": "Royc30ne/emnist-byclass",
+  "path": "emnist-byclass-test-images-idx3-ubyte.gz",
+  "dest": "emnist_byclass/emnist-byclass-test-images-idx3-ubyte.gz",
+  "size": 28908322
+ },
+ {
+  "repo": "Royc30ne/emnist-byclass",
+  "path": "emnist-byclass-test-labels-idx1-ubyte.gz",
+  "dest": "emnist_byclass/emnist-byclass-test-labels-idx1-ubyte.gz",
+  "size": 81839
+ },
+ {
+  "repo": "Royc30ne/emnist-byclass",
+  "path": "emnist-byclass-mapping.txt",
+  "dest": "emnist_byclass/mapping.txt",
+  "size": 447
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk2.parquet",
+  "dest": "casia_train_2.parquet",
+  "size": 17572756
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk3.parquet",
+  "dest": "casia_train_3.parquet",
+  "size": 16588589
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk4.parquet",
+  "dest": "casia_train_4.parquet",
+  "size": 16514313
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk5.parquet",
+  "dest": "casia_train_5.parquet",
+  "size": 20553719
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk6.parquet",
+  "dest": "casia_train_6.parquet",
+  "size": 19130404
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk7.parquet",
+  "dest": "casia_train_7.parquet",
+  "size": 17106432
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk8.parquet",
+  "dest": "casia_train_8.parquet",
+  "size": 19738531
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk9.parquet",
+  "dest": "casia_train_9.parquet",
+  "size": 15381876
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk10.parquet",
+  "dest": "casia_train_10.parquet",
+  "size": 18216193
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk11.parquet",
+  "dest": "casia_train_11.parquet",
+  "size": 17748324
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk12.parquet",
+  "dest": "casia_train_12.parquet",
+  "size": 19905554
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk13.parquet",
+  "dest": "casia_train_13.parquet",
+  "size": 20011047
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk14.parquet",
+  "dest": "casia_train_14.parquet",
+  "size": 21435394
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk15.parquet",
+  "dest": "casia_train_15.parquet",
+  "size": 18017831
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk16.parquet",
+  "dest": "casia_train_16.parquet",
+  "size": 17532613
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk17.parquet",
+  "dest": "casia_train_17.parquet",
+  "size": 19554980
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk18.parquet",
+  "dest": "casia_train_18.parquet",
+  "size": 18613003
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk19.parquet",
+  "dest": "casia_train_19.parquet",
+  "size": 22814523
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk20.parquet",
+  "dest": "casia_train_20.parquet",
+  "size": 18576238
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk21.parquet",
+  "dest": "casia_train_21.parquet",
+  "size": 19063094
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk22.parquet",
+  "dest": "casia_train_22.parquet",
+  "size": 18099775
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk23.parquet",
+  "dest": "casia_train_23.parquet",
+  "size": 16041950
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk24.parquet",
+  "dest": "casia_train_24.parquet",
+  "size": 19125127
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk25.parquet",
+  "dest": "casia_train_25.parquet",
+  "size": 19975514
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk26.parquet",
+  "dest": "casia_train_26.parquet",
+  "size": 16976293
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk27.parquet",
+  "dest": "casia_train_27.parquet",
+  "size": 19184405
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk28.parquet",
+  "dest": "casia_train_28.parquet",
+  "size": 21063583
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk29.parquet",
+  "dest": "casia_train_29.parquet",
+  "size": 22645712
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk30.parquet",
+  "dest": "casia_train_30.parquet",
+  "size": 23089551
+ },
+ {
+  "repo": "UndefinedCpp/casia-char-1",
+  "path": "handwrite-1.0-train_chunk31.parquet",
+  "dest": "casia_train_31.parquet",
+  "size": 21786328
+ }
+]

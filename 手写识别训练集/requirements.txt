@@ -1,0 +1,19 @@
+# 手写识别软件运行与训练依赖
+# 实测环境：Windows 11 + Python 3.13.14
+# 安装：python -m pip install -r requirements.txt
+# 国内网络可加：-i https://pypi.tuna.tsinghua.edu.cn/simple
+
+# 推理与训练
+torch==2.11.0
+numpy==2.5.3
+pillow==12.3.0
+
+# 桌面窗口（Windows 下使用系统 WebView2 渲染界面）
+pywebview==6.2.1
+
+# 数据处理脚本 prepare_data.py 使用
+pandas==3.0.5
+pyarrow==26.0.1
+
+# 笔画粗细增强微调脚本 finetune_latin_thickness.py 使用
+opencv-python==5.0.0.93
