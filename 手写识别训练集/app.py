@@ -31,7 +31,7 @@ import selfopt as selfopt_mod
 from common import (BODY, model_from_ckpt, pick_device, predict_probs_batch,
                     prepare_image)
 from learn import (correction_label_counts, count_corrections, fine_tune,
-                   save_correction)
+                   label_allowed, save_correction)
 from segment import segment_line
 
 ROOT = Path(__file__).resolve().parent
@@ -1019,6 +1019,13 @@ class Api:
         if not label:
             return {"ok": False, "message": "没填要改成的字"}
 
+        # 防污染闸：汉字标签不能存进数字字母任务。
+        # 否则增量学习会给 latin 模型追加新类别（62 → 63/64），
+        # 集成成员类别表就对不上了，89.57% 的集成会直接失效。
+        allowed, why = label_allowed(task, label)
+        if not allowed:
+            return {"ok": False, "message": why}
+
         img = data_url_to_image(crop_url)
         arr = image_to_array(img, model.size, model.body)
         save_correction(task, label, arr)
@@ -1165,6 +1172,10 @@ class Api:
                     "message": "先填上这个字正确的结果（可以点“让模型猜”再核对）"}
         if len(label) > 1:
             return {"ok": False, "message": "一次只保存一个字符"}
+        # 防污染闸：同 correct()，避免汉字标签进拉丁模型
+        allowed, why = label_allowed(task, label)
+        if not allowed:
+            return {"ok": False, "message": why}
         model = self._model_of(task)
         if not model.ready:
             return {"ok": False, "message": "模型还没加载"}

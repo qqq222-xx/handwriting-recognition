@@ -51,6 +51,54 @@ def safe_name(label: str) -> str:
     return out or "blank"
 
 
+def label_allowed(task: str, label: str) -> tuple[bool, str]:
+    """
+    检查一个改正标签是否可以存进指定任务。
+
+    为什么需要这道闸？
+        2026-11-28 实测踩坑：用户在「数字·字母」任务里保存了汉字标签
+        （丁、骏、飞），增量学习把它们追加成第 63、64 个类别，
+        导致 latin_cnn.pt 从 62 类变成 64 类。
+        后果是集成成员类别表不一致 —— eval_latin.py 直接报
+        「类别表不一致，无法平均概率」，app.py 也会静默跳过对比模型，
+        89.57% 的集成效果直接失效。
+        这和文档 05 记录的「2026-11-19 被误标样本改成 63 类」是同一个坑。
+
+    规则：
+        latin   —— 只接受单个 ASCII 数字或字母（0-9 / A-Z / a-z）。
+                   拉丁模型的类别表固定 62 类，一旦追加新类就会破坏集成。
+        chinese —— 接受单个汉字，或模型已有的 3755 个类别里的任意一个
+                   （其中包含 171 个 ASCII/符号类，那是 CASIA 数据自带的）。
+
+    参数:
+        task:  latin / chinese
+        label: 用户填写的正确标签
+    返回:
+        (是否允许, 拒绝理由)
+    """
+    if not label:
+        return False, "标签为空"
+    if len(label) != 1:
+        return False, f"标签必须是单个字符，当前是 {len(label)} 个：{label!r}"
+
+    if task == "latin":
+        if label.isascii() and label.isalnum():
+            return True, ""
+        return False, (f"「{label}」不是数字或字母，不能存进「数字·字母」任务。"
+                       f"如果它是汉字，请在「汉字」任务里改正——"
+                       f"往拉丁模型里加汉字会让它的类别数从 62 变多，集成会失效。")
+
+    if task == "chinese":
+        o = ord(label)
+        is_cjk = (0x3400 <= o <= 0x4DBF or 0x4E00 <= o <= 0x9FFF
+                  or 0xF900 <= o <= 0xFAFF)
+        if is_cjk or label.isascii():
+            return True, ""
+        return False, f"「{label}」不是汉字也不是 ASCII 字符，汉字模型不认识"
+
+    return False, f"未知任务 {task}"
+
+
 def save_correction(task: str, label: str, image: np.ndarray) -> None:
     """
     保存一张“用户改过的字”到磁盘。
