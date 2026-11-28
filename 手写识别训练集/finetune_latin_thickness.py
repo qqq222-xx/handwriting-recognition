@@ -97,7 +97,7 @@ def evaluate_tta(net, x: torch.Tensor, y: torch.Tensor, device) -> tuple:
 
 def load_net(path: Path, device):
     """加载模型，返回 (net, classes, ckpt)。"""
-    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
     classes = ckpt["classes"]
     net = model_from_ckpt(ckpt).to(device)
     net.load_state_dict(ckpt["state_dict"])

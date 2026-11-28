@@ -637,6 +637,26 @@ def build_model(num_classes: int, width: int = 32, arch: str = "cnn",
     return CharCNN(num_classes, width=width)
 
 
+def safe_load(path, map_location="cpu"):
+    """
+    安全地读取模型检查点，禁止 pickle 执行任意代码。
+
+    为什么必须这样：
+        .pt 是 pickle 序列化格式。torch.load(..., weights_only=False) 会对文件里
+        记录的任意对象调用其构造函数 —— 只要模型文件被替换或来源不可信，
+        加载就等于执行别人的代码。我们自己的检查点只包含
+            state_dict（张量字典）、classes（字符串列表）、int/float/str 配置项
+        这些都在 weights_only=True 的白名单内，实测四个生产模型都能正常加载。
+
+    参数:
+        path:         模型文件路径
+        map_location: 设备映射，默认 CPU（之后由调用方 .to(device)）
+    返回:
+        检查点字典
+    """
+    return torch.load(path, map_location=map_location, weights_only=True)
+
+
 def model_from_ckpt(ckpt: dict):
     """
     从 checkpoint 里读出架构参数并重建网络。

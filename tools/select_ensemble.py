@@ -42,7 +42,7 @@ MODELS = ROOT / "models"
 
 def load_val_probs(path: Path, batch_size: int, tta: bool) -> tuple[np.ndarray, list]:
     """把一个模型在验证集上的概率矩阵算出来（(n, C)）。"""
-    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
     net = model_from_ckpt(ckpt)
     net.load_state_dict(ckpt["state_dict"])
     device = pick_device()

@@ -43,7 +43,7 @@ def load_model(task: str):
     if not path.exists():
         return None, None, IMG_SIZE
 
-    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
     model = CharCNN(len(ckpt["classes"]), width=int(ckpt.get("width", 32)))
     model.load_state_dict(ckpt["state_dict"])
     model.eval()          # 推理模式

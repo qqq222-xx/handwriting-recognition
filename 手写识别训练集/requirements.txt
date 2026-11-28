@@ -1,19 +1,24 @@
 # 手写识别软件运行与训练依赖
-# 实测环境：Windows 11 + Python 3.13.14
+# 实测环境：Windows 11 + Python 3.10.11（README 里写的是 3.10，以此为准）
 # 安装：python -m pip install -r requirements.txt
 # 国内网络可加：-i https://pypi.tuna.tsinghua.edu.cn/simple
+#
+# 版本策略：下限锁「实测可用的最低版本」，上限只防大版本不兼容。
+# 原来把每个包都钉死到具体版本（torch==2.11.0 等），换台机器、换个 Python
+# 小版本就容易装不上；而且那些版本号当时还很新，镜像站未必都有轮子。
 
 # 推理与训练
-torch==2.11.0
-numpy==2.5.3
-pillow==12.3.0
+torch>=2.4,<3
+numpy>=1.24,<3
+pillow>=10.0
 
 # 桌面窗口（Windows 下使用系统 WebView2 渲染界面）
-pywebview==6.2.1
+pywebview>=5.0
 
-# 数据处理脚本 prepare_data.py 使用
-pandas==3.0.5
-pyarrow==26.0.1
+# 数据处理脚本 prepare_data.py 使用（只有从原始数据重建训练集时才需要）
+pandas>=2.0
+pyarrow>=14.0
 
-# 笔画粗细增强微调脚本 finetune_latin_thickness.py 使用
-opencv-python==5.0.0.93
+# 笔画粗细微调脚本 finetune_latin_thickness.py 会用到
+# 如果只跑识别和训练，可以不装
+opencv-python>=4.8

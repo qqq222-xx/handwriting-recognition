@@ -78,7 +78,7 @@ def main() -> None:
     print(f"汉字 {len(classes)} 类    设备 {device}")
 
     ck_path = MODELS / "chinese_cnn.pt"
-    ck = torch.load(ck_path, map_location="cpu", weights_only=False)
+    ck = torch.load(ck_path, map_location="cpu", weights_only=True)
     net = model_from_ckpt(ck)
     net.load_state_dict(ck["state_dict"])
     net.to(device)

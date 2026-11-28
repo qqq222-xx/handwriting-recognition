@@ -245,7 +245,7 @@ def run(cases: list[dict], task: str, gap_ratio: float, tta: bool,
         from common import model_from_ckpt as _mfc
         nets, names, paths = [], [], []
         for mp in chinese_models:
-            _ck = _t.load(mp, map_location="cpu", weights_only=False)
+            _ck = _t.load(mp, map_location="cpu", weights_only=True)
             _net = _mfc(_ck)
             _net.load_state_dict(_ck["state_dict"])
             _net.to(rec.chinese.device).eval()

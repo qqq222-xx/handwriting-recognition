@@ -32,7 +32,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from common import (CharCNN, evaluate, make_loader, seed_everything,
+from common import (build_model, evaluate, make_loader, seed_everything,
                     train_one_epoch)
 
 ROOT = Path(__file__).resolve().parent
@@ -119,11 +119,43 @@ def save_correction(task: str, label: str, image: np.ndarray) -> None:
 
 
 def count_corrections(task: str) -> int:
-    """统计某个任务已经收集了多少张改过的字。"""
+    """
+    统计某个任务已经收集了多少张**可用**的改字样本。
+
+    为什么要做校验，而不是直接数 .npy 个数：
+        这个数字被用来判断「攒够几个字可以自动开训」。如果目录里混进了
+        0 字节文件、形状不对的数组、或者写坏的文件，直接数个数会让门槛
+        提前触发，然后在 fine_tune 里炸掉。所以这里逐张检查：
+            - 能被 np.load 读出来
+            - 是二维 (S, S) 数组
+            - 边长一致（同一任务的预处理尺寸相同）
+        任何一项不通过就跳过并计数，最后汇总打印一次。
+    """
     folder = CORRECTIONS / task
     if not folder.exists():
         return 0
-    return sum(1 for _ in folder.rglob("*.npy"))
+
+    good = 0
+    bad = 0
+    side = None
+    for p in folder.rglob("*.npy"):
+        try:
+            arr = np.load(p, mmap_mode="r")
+            if arr.ndim != 2 or arr.size == 0:
+                bad += 1
+                continue
+            if side is None:
+                side = arr.shape[0]
+            if arr.shape[0] != side or arr.shape[1] != side:
+                bad += 1
+                continue
+            good += 1
+        except Exception:
+            bad += 1
+
+    if bad:
+        print(f"[改正样本] {task}: {good} 张可用，{bad} 张损坏已跳过", flush=True)
+    return good
 
 
 def folder_label(folder: Path) -> str:
@@ -154,13 +186,21 @@ def correction_label_counts(task: str) -> list:
     return [{"label": label, "count": count} for label, count in ordered]
 
 
-def load_corrections(task: str, classes: list) -> tuple:
+def load_corrections(task: str, classes: list, min_new_class: int = 5) -> tuple:
     """
     读回所有改字样本。模型没见过的字会就地追加成新类别（通用识别的关键）。
 
+    新类别有最小样本量要求：
+        1~2 张图训一个全新的输出类，模型基本学不会，
+        却会因为这个类分走一部分概率、把原来认对的字带偏。
+        所以新类别至少要有 min_new_class 张样本才参与训练；
+        不够的先留在磁盘上，下次攒够了自动生效。
+        已经在类别表里的字不受此限制（它是“纠正”而非“新增”，1 张就有意义）。
+
     参数:
-        task:    latin / chinese
-        classes: 类别表（会被就地修改：遇到新字就 append）
+        task:          latin / chinese
+        classes:       类别表（会被就地修改：遇到新字就 append）
+        min_new_class: 新类别所需最少样本数
     返回:
         (图片数组 (N,S,S) uint8, 标签数组 (N,) int64)
     """
@@ -168,17 +208,37 @@ def load_corrections(task: str, classes: list) -> tuple:
     if not folder.exists():
         return np.zeros((0, 48, 48), dtype=np.uint8), np.zeros((0,), dtype=np.int64)
 
-    index = {c: i for i, c in enumerate(classes)}
-    images, labels = [], []
+    # 第一遍：按标签分组并计数，决定哪些新标签够格参与训练
+    groups: dict[str, list[Path]] = {}
     for path in sorted(folder.rglob("*.npy")):
-        label = folder_label(path.parent)
+        groups.setdefault(folder_label(path.parent), []).append(path)
+
+    index = {c: i for i, c in enumerate(classes)}
+    skipped = []
+    images, labels = [], []
+    for label, paths in groups.items():
+        if label not in index and len(paths) < min_new_class:
+            skipped.append((label, len(paths)))
+            continue
         if label not in index:
             # 模型原本不认识这个字：现场给它加一个输出类别，
-            # 这样“认不出的字”改一次之后就能被认出来了
+            # 这样“认不出的字”改几次之后就能被认出来了
             index[label] = len(classes)
             classes.append(label)
-        images.append(np.load(path))
-        labels.append(index[label])
+        for path in paths:
+            try:
+                arr = np.load(path)
+            except Exception:
+                continue
+            if arr.ndim != 2 or arr.size == 0:
+                continue
+            images.append(arr)
+            labels.append(index[label])
+
+    if skipped:
+        detail = "、".join(f"「{l}」{n}张" for l, n in skipped[:5])
+        print(f"[改正样本] {len(skipped)} 个新字符样本不足 {min_new_class} 张，"
+              f"本次不参与训练：{detail}", flush=True)
 
     if not images:
         return np.zeros((0, 48, 48), dtype=np.uint8), np.zeros((0,), dtype=np.int64)
@@ -245,6 +305,35 @@ class MixDataset(torch.utils.data.Dataset):
         return tensor, int(lab)
 
 
+def _accept_loader(task_dir: Path, device):
+    """
+    构造「验收」用的数据加载器——只用于判断这次微调收不收，绝不能是测试集。
+
+    优先级：
+        1. dataset/<task>/val_*.npy（make_val_split.py 生成的独立验证集）
+        2. 没有验证集时，取训练集最后 3000 张当留出段
+    两者都与测试集无关，所以报告里的测试集成绩仍然干净。
+
+    参数:
+        task_dir: dataset/<task>
+        device:   仅用于决定要不要锁页内存
+    返回:
+        (DataLoader, 说明文字)
+    """
+    if (task_dir / "val_images.npy").exists() and (task_dir / "val_labels.npy").exists():
+        return (make_loader(task_dir, "val", 512,
+                            pin_memory=device.type == "cuda"),
+                "验证集")
+
+    n = len(np.load(task_dir / "train_labels.npy", mmap_mode="r"))
+    idx = np.arange(max(0, n - 3000), n)
+    print("  [提示] 没有 val_*.npy，验收改用训练集留出段；"
+          "运行 tools/make_val_split.py 可以更准确", flush=True)
+    return (make_loader(task_dir, "train", 512,
+                        pin_memory=device.type == "cuda", indices=idx),
+            "训练集留出段")
+
+
 def fine_tune(task: str, epochs: int = 3, lr: float = 3e-4,
               replay: int = 40000, seed: int = 7) -> dict:
     """
@@ -266,7 +355,7 @@ def fine_tune(task: str, epochs: int = 3, lr: float = 3e-4,
     if not ckpt_path.exists():
         return {"ok": False, "message": f"找不到 {ckpt_path.name}，请先训练模型"}
 
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
     classes = list(ckpt["classes"])
     size = int(ckpt.get("input_size", 48))
     width = int(ckpt.get("width", 32))
@@ -294,9 +383,18 @@ def fine_tune(task: str, epochs: int = 3, lr: float = 3e-4,
     dataset = MixDataset(replay_imgs, replay_labs, new_images, new_labels, repeat)
     loader = torch.utils.data.DataLoader(dataset, batch_size=256, shuffle=True,
                                          num_workers=0, pin_memory=device.type == "cuda")
-    test_loader = make_loader(task_dir, "test", 512)
 
-    model = CharCNN(len(classes), width=width).to(device)
+    # 验收用独立验证集，绝不能用测试集。
+    # 为什么：每次用户改几个字就会触发一次微调，如果拿测试集来判定"收不收这次学习"，
+    # 就等于用考卷做模型选择——报告里的 89.57% / 98.42% 就不再是严格独立的测试结果。
+    # 这和 train.py 里修过的模型选择泄漏是同一类问题（见文档 06）。
+    # 验证集由 make_val_split.py 生成；没有它就退回训练集的一段尾巴，仍然不碰测试集。
+    accept_loader, accept_name = _accept_loader(task_dir, device)
+
+    model = build_model(len(classes),
+                        width=width,
+                        arch=str(ckpt.get("arch", "cnn")),
+                        n_super=int(ckpt.get("n_super", 0))).to(device)
     model.load_state_dict(expand_head(ckpt["state_dict"], len(classes)))
 
     criterion = nn.CrossEntropyLoss(label_smoothing=0.05)
@@ -311,13 +409,14 @@ def fine_tune(task: str, epochs: int = 3, lr: float = 3e-4,
         print(f"  微调第 {epoch}/{epochs} 轮 | 损失 {loss:.4f} | 准确率 {acc:.4f} | "
               f"{time.time() - t0:.1f}s", flush=True)
 
-    test_acc, test_top5 = evaluate(model, test_loader, device)
-    print(f"  微调后在原测试集上：top1 {test_acc:.4f}（原模型 {old_acc:.4f}）", flush=True)
+    test_acc, test_top5 = evaluate(model, accept_loader, device)
+    print(f"  微调后在{accept_name}上：top1 {test_acc:.4f}（原模型 {old_acc:.4f}）", flush=True)
 
     # ---- 验收：掉太多就不要了 ----
     if test_acc < old_acc - MAX_DROP:
         return {"ok": False, "test_acc": test_acc, "old_acc": old_acc,
-                "message": f"这次学习会让整体准确率从 {old_acc:.2%} 掉到 {test_acc:.2%}，已丢弃。"
+                "accept_on": accept_name,
+                "message": f"这次学习会让{accept_name}准确率从 {old_acc:.2%} 掉到 {test_acc:.2%}，已丢弃。"
                            f"多改几个字再试一次会稳一些。"}
 
     # 备份旧模型，再存新的

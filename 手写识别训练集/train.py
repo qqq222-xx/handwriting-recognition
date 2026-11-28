@@ -122,9 +122,14 @@ def main() -> None:
         use_val = False
 
     if not use_val:
-        print("⚠ 没有独立验证集：最优轮次仍按测试集选，"
-              "这是模型选择泄漏（文档 05 已知缺陷）。"
-              "可运行 tools/make_val_split.py 补齐。")
+        # 没有验证集时不再"静默改用测试集"——那会把模型选择泄漏带回来，
+        # 报告里的测试成绩就不可信了。直接报错，让人先去切验证集。
+        raise SystemExit(
+            "找不到独立验证集（dataset/<task>/val_*.npy）。\n"
+            "  用测试集挑最优轮次会造成模型选择泄漏，训练结果不可信，因此这里直接停止。\n"
+            "  请先运行：\n"
+            f"      python tools/make_val_split.py --task {args.task} --ratio 0.03\n"
+            "  确实需要复现历史数字（旧版用测试集选轮次）时，显式加 --no-val。")
 
     train_loader = make_loader(task_dir, "train", args.batch_size,
                                num_workers=args.workers,
@@ -149,7 +154,7 @@ def main() -> None:
     if args.resume:
         if not last_path.exists():
             raise SystemExit(f"找不到 {last_path}，无法续训")
-        resume_ck = torch.load(last_path, map_location="cpu", weights_only=False)
+        resume_ck = torch.load(last_path, map_location="cpu", weights_only=True)
         width = int(resume_ck.get("width", width))
         if int(resume_ck.get("total_epochs", args.epochs)) != args.epochs:
             raise SystemExit(

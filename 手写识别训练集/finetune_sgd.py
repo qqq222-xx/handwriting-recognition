@@ -61,7 +61,7 @@ def main() -> None:
     device = pick_device()
     classes = load_classes(DATA)
 
-    ck = torch.load(MODELS / args.base, map_location="cpu", weights_only=False)
+    ck = torch.load(MODELS / args.base, map_location="cpu", weights_only=True)
     net = model_from_ckpt(ck)
     net.load_state_dict(ck["state_dict"])
     net.to(device)

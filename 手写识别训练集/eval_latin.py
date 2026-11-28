@@ -49,7 +49,7 @@ def load_model(path: str):
     模型文件里同时存了类别表和输入尺寸，所以不用再读 classes.json；
     这也保证「模型输出第 i 个分数」和「类别表第 i 个字符」永远对得上。
     """
-    ckpt = torch.load(path, map_location="cpu", weights_only=False)
+    ckpt = torch.load(path, map_location="cpu", weights_only=True)
     classes = ckpt["classes"]
     net = model_from_ckpt(ckpt)
     net.load_state_dict(ckpt["state_dict"])

@@ -39,8 +39,12 @@ UI = ROOT / "ui" / "index.html"
 MODELS = ROOT / "models"
 LEARN_STATE = ROOT / "userdata" / "learn_state.json"
 
-# 攒够多少个“新改正”就自动在后台学习一次（界面上写的是 2 个）
-AUTO_EVERY = 2
+# 攒够多少个“新改正”就自动在后台学习一次。
+# 原来是 2 —— 改两个字就在后台跑一次完整微调，CPU 上要几分钟，
+# 而且每次都覆盖 chinese_cnn.pt（只留一份 .prev 备份），风险太大。
+# 提到 5：既能满足「改几个字就能学会个人写法」的使用预期，
+# 又让每次学习的样本量足以稳住结果（少于 5 张时微调收益不明显）。
+AUTO_EVERY = 5
 # 自动学习时微调几轮。轮数越多越慢，3 轮在“学会这个人的写法”和“不把旧本事忘掉”之间比较稳
 AUTO_EPOCHS = 3
 
@@ -140,7 +144,7 @@ class Model:
         for member in members:
             if not member.exists():
                 continue
-            ckpt = torch.load(member, map_location="cpu", weights_only=False)
+            ckpt = torch.load(member, map_location="cpu", weights_only=True)
 
             if not self.models:
                 # 第一个成功加载的模型决定类别表、输入尺寸和预处理参数
@@ -192,7 +196,7 @@ class Model:
             if not p.exists():
                 continue
             try:
-                ck = torch.load(p, map_location="cpu", weights_only=False)
+                ck = torch.load(p, map_location="cpu", weights_only=True)
                 if ck.get("classes") != self.classes:
                     print(f"[模型] 跳过路由模型 {name}：类别表不一致", flush=True)
                     continue
@@ -336,11 +340,75 @@ def img_to_data_url(img: Image.Image) -> str:
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+# dataURL 解码的安全上限。前端画板导出的 PNG 通常几十 KB，
+# 但从别处粘贴一张 4K 截图就能到好几 MB；不加限制会把整块 base64
+# 一次解进内存，PIL 还可能抛 DecompressionBombError 或直接把界面卡死。
+MAX_DATA_URL_BYTES = 8 * 1024 * 1024      # 8 MB 的 base64 文本
+MAX_IMAGE_SIDE = 4000                     # 单边像素上限
+# 让 PIL 对超大图直接报错，而不是只发个警告然后硬算
+Image.MAX_IMAGE_PIXELS = MAX_IMAGE_SIDE * MAX_IMAGE_SIDE
+
+
 def data_url_to_image(data_url: str) -> Image.Image:
-    """把前端传回来的 dataURL 解码成 PIL 图片。"""
+    """
+    把前端传回来的 dataURL 解码成 PIL 图片。
+
+    会做三件事：长度检查、解码异常兜底、尺寸上限检查。
+    任何一步不通过都抛 ValueError（调用方统一捕获后转成中文提示）。
+    """
+    if not data_url:
+        raise ValueError("图片数据为空")
+    if len(data_url) > MAX_DATA_URL_BYTES:
+        raise ValueError(
+            f"图片太大（约 {len(data_url)/1024/1024:.1f} MB），"
+            f"上限 {MAX_DATA_URL_BYTES/1024/1024:.0f} MB。"
+            f"请用画板重新写，或用「打开图片」选一张小一点的")
     if "," in data_url:
         data_url = data_url.split(",", 1)[1]
-    return Image.open(io.BytesIO(base64.b64decode(data_url))).convert("L")
+
+    try:
+        raw = base64.b64decode(data_url, validate=False)
+    except Exception as exc:
+        raise ValueError(f"图片数据不是合法的 base64：{exc}") from exc
+
+    try:
+        img = Image.open(io.BytesIO(raw))
+        w, h = img.size
+        if max(w, h) > MAX_IMAGE_SIDE:
+            raise ValueError(
+                f"图片尺寸 {w}×{h} 超过上限 {MAX_IMAGE_SIDE}，请先缩小再识别")
+        img.load()                        # 触发真正解码，坏文件在这里就会抛
+        return img.convert("L")
+    except ValueError:
+        raise
+    except Image.DecompressionBombError as exc:
+        raise ValueError(f"图片像素数过大，已拒绝解码：{exc}") from exc
+    except Exception as exc:
+        raise ValueError(f"图片解码失败：{exc}") from exc
+
+
+def open_image_file(path: str) -> Image.Image:
+    """
+    打开磁盘上的图片，并按 EXIF 方向摆正。
+
+    为什么需要 exif_transpose：
+        手机拍的 JPEG 往往是横向存储 + 一个 EXIF 旋转标记，浏览器/看图软件
+        会自动转正，但 PIL 读出来还是横的。不处理就等于是把字转了 90° 送进模型，
+        识别率会断崖式下跌。
+    """
+    img = Image.open(path)
+    try:
+        from PIL import ImageOps
+        img = ImageOps.exif_transpose(img)
+    except Exception:
+        pass                              # 没有 EXIF 或读失败都不影响主流程
+    w, h = img.size
+    if max(w, h) > MAX_IMAGE_SIDE:
+        scale = MAX_IMAGE_SIDE / max(w, h)
+        img = img.resize((max(1, int(w * scale)), max(1, int(h * scale))),
+                         Image.LANCZOS)
+    img.load()
+    return img.convert("L")
 
 
 def image_to_array(img: Image.Image, size: int, body: int) -> np.ndarray:
@@ -541,7 +609,10 @@ class Api:
             {"latin": [[字符, 概率], ...], "chinese": [[汉字, 概率], ...], "elapsed": 毫秒}
         """
         started = time.perf_counter()
-        img = data_url_to_image(data_url)
+        try:
+            img = data_url_to_image(data_url)
+        except ValueError as exc:
+            return {"error": str(exc), "latin": [], "chinese": [], "elapsed": 0}
         return {
             "latin": self.latin.predict(img),
             "chinese": self.chinese.predict(img),
@@ -938,7 +1009,11 @@ class Api:
                         "model": "chinese"/"latin", "alt": 另一个模型的猜测}, ...],
              "text": "拼好的句子", "count": 字数, "elapsed": 毫秒}
         """
-        return self.recognize_line_image(data_url_to_image(data_url), task, gap_ratio)
+        try:
+            img = data_url_to_image(data_url)
+        except ValueError as exc:
+            return {"chars": [], "text": "", "count": 0, "error": str(exc)}
+        return self.recognize_line_image(img, task, gap_ratio)
 
     def recognize_line_image(self, img: Image.Image, task: str = "auto",
                             gap_ratio: float = 0.18,
@@ -1026,7 +1101,10 @@ class Api:
         if not allowed:
             return {"ok": False, "message": why}
 
-        img = data_url_to_image(crop_url)
+        try:
+            img = data_url_to_image(crop_url)
+        except ValueError as exc:
+            return {"ok": False, "message": str(exc)}
         arr = image_to_array(img, model.size, model.body)
         save_correction(task, label, arr)
 
@@ -1053,6 +1131,16 @@ class Api:
         if not self._learn_lock.acquire(blocking=False):
             return {"started": False, "message": "已经在学习了，请稍等"}
         try:
+            # 双重检查：锁是给「改状态 + 起线程」这段临界区用的，
+            # 线程一起来就该放锁（否则整个微调期间 UI 线程会被挡住）。
+            # 但放开锁之后，前后两次调用都可能进来，所以这里必须再看一次
+            # _learn_state["running"]——实测快速点两次「学习」，或者 correct()
+            # 的自动触发和手动按钮撞在一起，会同时跑两个 fine_tune 写同一个
+            # chinese_cnn.pt，模型可能损坏。
+            if self._learn_state.get("running"):
+                return {"started": False,
+                        "message": f"正在学习「{self._learn_state.get('task', '')}」，请等它结束"}
+
             if count_corrections(task) == 0:
                 self._learn_state = {"running": False, "done": False,
                                      "message": "还没有改过的字，先识别一句话并改正几个字",
@@ -1124,7 +1212,10 @@ class Api:
         返回:
             (PIL 图片, 空字符串) 或 (None, 错误信息)
         """
-        img = data_url_to_image(data_url)
+        try:
+            img = data_url_to_image(data_url)
+        except ValueError as exc:
+            return None, str(exc)
         crops = segment_line(img)
         if not crops:
             return None, "画板是空的，先写一个字"
@@ -1226,7 +1317,7 @@ class Api:
 
         path = paths[0]
         try:
-            img = Image.open(path)
+            img = open_image_file(path)
         except Exception as exc:
             return {"error": f"打不开图片：{exc}"}
 
