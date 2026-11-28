@@ -55,6 +55,20 @@ AUTO_EPOCHS = 3
 # 结论和完整数据见 README 的「汉字为什么没有做集成」。
 EXTRA_MODELS = {"latin": ("latin_cnn_cap8000.pt",)}
 
+# ----------------------------------------------------------------------
+# 书写介质自适应：按笔画粗细自动选模型
+# ----------------------------------------------------------------------
+# 为什么需要这个？
+#     数据集里的字是扫描件归一化来的，48×48 上墨迹占比中位数 5.5%；
+#     而用户在画板上写字，笔宽是字高的 8%，归一化后墨迹占比中位数 13.0%。
+#     汉字模型在粗笔画上会退化，把「骏」认成 M（3755 个类里混了 171 个 ASCII）。
+#     实测：扫描件条件下原模型 98.4%、鼠标条件下只有 83.2%；
+#     用粗笔画微调过的版本正好相反（97.9% / 92.8%）。
+#     两者墨迹占比分布几乎不重叠（扫描件 P90 = 7.7%，鼠标 P10 = 9.6%），
+#     所以按墨迹占比切换就能两种介质都拿到最好成绩。
+ROUTE_INK_THRESHOLD = 0.09          # 墨迹占比超过它 → 判为鼠标手写
+ROUTE_MODELS = {"chinese": ("chinese_cnn_stroke2.pt",)}
+
 
 def load_learn_baseline() -> dict:
     """
@@ -104,6 +118,8 @@ class Model:
         self.model_names = []     # 实际加载成功的模型文件名（用于核对集成实测值）
         self.model_paths = []     # 对应的文件路径（自优化判断模型有没有变）
         self.weights = []         # 每个模型的融合权重，和 models 一一对应
+        self.route_models = []    # 粗笔画专用模型（鼠标手写），按墨迹占比切换
+        self.route_names = []
         self.classes = []
         self.size = 48
         self.body = BODY
@@ -167,6 +183,30 @@ class Model:
             if saved:
                 self.weights = saved
 
+        # 书写介质自适应：额外加载「粗笔画专用」模型，推理时按墨迹占比切换。
+        # 加载失败不影响主模型，静默跳过（老版本没这个文件也能跑）。
+        self.route_models = []
+        self.route_names = []
+        for name in ROUTE_MODELS.get(task, ()):
+            p = MODELS / name
+            if not p.exists():
+                continue
+            try:
+                ck = torch.load(p, map_location="cpu", weights_only=False)
+                if ck.get("classes") != self.classes:
+                    print(f"[模型] 跳过路由模型 {name}：类别表不一致", flush=True)
+                    continue
+                net = model_from_ckpt(ck)
+                net.load_state_dict(ck["state_dict"])
+                net.to(self.device).eval()
+                self.route_models.append(net)
+                self.route_names.append(name)
+            except Exception as e:
+                print(f"[模型] 路由模型 {name} 加载失败：{e}", flush=True)
+        if self.route_models:
+            print(f"[模型] {task} 已启用书写介质自适应："
+                  f"细笔画用主模型，粗笔画用 {', '.join(self.route_names)}", flush=True)
+
         # 多模型时优先显示“集成后”的实测准确率（由完整测试集评估得到）；
         # 评估文件不存在或成员对不上，就退回主模型自己的准确率。
         if len(self.models) > 1:
@@ -225,23 +265,56 @@ class Model:
 
         tensors = torch.cat([self.to_tensor(img) for img in images], dim=0)
 
-        # 按自优化给定的权重把各模型的概率加权平均。
-        # 先复制一份 (net, 权重) 列表：后台自优化可能同时改 self.weights，
-        # 取快照可以保证这一次推理用的权重始终是一套。
-        pairs = [(net, w) for net, w in zip(self.models, self.weights) if w > 0]
-        if not pairs:
-            pairs = [(self.model, 1.0)]
-
-        probs = None
-        for net, weight in pairs:
-            p = predict_probs_batch(net, tensors, tta=tta) * weight
-            probs = p if probs is None else probs + p
-        probs = probs / sum(w for _, w in pairs)
+        probs = self._forward_routed(tensors, tta)
 
         top = probs.topk(min(k, len(self.classes)), dim=1)
         return [[[self.classes[i], round(float(p), 4)]
                  for p, i in zip(vals, idxs)]
                 for vals, idxs in zip(top.values, top.indices)]
+
+    def _weighted(self, tensors: torch.Tensor, tta: bool = True) -> torch.Tensor:
+        """主模型组按自优化权重做概率平均。"""
+        # 先复制一份 (net, 权重) 列表：后台自优化可能同时改 self.weights，
+        # 取快照可以保证这一次推理用的权重始终是一套。
+        pairs = [(net, w) for net, w in zip(self.models, self.weights) if w > 0]
+        if not pairs:
+            pairs = [(self.model, 1.0)]
+        probs = None
+        for net, weight in pairs:
+            p = predict_probs_batch(net, tensors, tta=tta) * weight
+            probs = p if probs is None else probs + p
+        return probs / sum(w for _, w in pairs)
+
+    def _forward_routed(self, tensors: torch.Tensor,
+                        tta: bool = True) -> torch.Tensor:
+        """
+        书写介质自适应推理：按每张图的墨迹占比选模型。
+
+        输入张量是「白字黑底」，所以逐像素均值就是墨迹占比：
+            扫描件/数据集图   中位数 5.5%（P90 7.7%）
+            鼠标手写          中位数 13.0%（P10 9.6%）
+        两者几乎不重叠，用 9% 做阈值即可切换。
+
+        实测收益（真实笔宽条件、40 行中文）：字准确率 83.2% → 92.8%，
+        同时扫描件条件下仍保持 98.4%（不牺牲原有能力）。
+        """
+        n = tensors.size(0)
+        if not self.route_models or n == 0:
+            return self._weighted(tensors, tta)
+
+        ink = tensors.flatten(1).mean(dim=1)
+        thick = ink > ROUTE_INK_THRESHOLD
+        out = torch.zeros(n, len(self.classes), device=tensors.device)
+        if (~thick).any():
+            out[~thick] = self._weighted(tensors[~thick], tta)
+        if thick.any():
+            sub = tensors[thick]
+            p = None
+            for net in self.route_models:
+                q = predict_probs_batch(net, sub, tta=tta)
+                p = q if p is None else p + q
+            out[thick] = p / len(self.route_models)
+        return out
 
     def predict(self, img: Image.Image, k: int = 5, tta: bool = True) -> list:
         """
@@ -483,16 +556,21 @@ class Api:
         """
         决定每个字用哪个模型的答案（通用识别的核心）。
 
-        规则很简单：哪个模型对这张图更有把握（Top-1 概率更高），就用哪个。
+        规则：哪个模型对这张图更有把握（Top-1 概率更高），就用哪个。
 
-        为什么不是更复杂的规则？
-            早期的版本担心「汉字模型 3755 类、softmax 被摊薄，硬比概率会输给
-            只有 36 类的字母模型」，所以给字母模型塞了一个「必须 ≥88% 才算数」
-            的门槛。实测下来这条规则反而把大量真正的字母数字判成了汉字：
-            在 800 个中英混写单字上，旧规则整字正确率 84.9%，
-            直接比概率是 94.1%（汉字 91.5% / 字母数字 97.3%）。
-            原因是训练后的两个模型置信度其实都挺“尖锐”，汉字正确时中位数
-            0.89，字母正确时中位数 0.96，拿两个都错的概率本来就低。
+        为什么原始概率可以比？
+            两个模型的类别数（3755 vs 62）差 60 倍，理论上 softmax 分布不一样宽。
+            但实测两边都训得足够“尖锐”：汉字正确时置信度中位数 0.89，
+            字母正确时 0.96，而且“两个都错”的概率本来就低。
+            在 800 个中英混写单字上，直接比概率的整字正确率是 94.1%，
+            比加门槛的旧规则（84.9%）高 9 个点。
+
+        那它什么时候会错？
+            极少数情况下字母模型会给出虚高的 Top-1（例如写「刚」时
+            latin 模型给 M=0.953，汉字模型给 刚=0.899 且答对）。
+            这类错误交给整行语境兜底处理（见 _apply_context），
+            单字层面不做特殊判断——试过按 Top1/Top2 比值比，
+            反而更容易被「第二名极小」的虚高置信度骗到。
         参数:
             task: 用户指定了语言就用指定的，只有 auto 才需要判断
             tops: {"chinese": [[字, 概率], ...], "latin": [...]}

@@ -382,6 +382,104 @@ def random_thickness_batch(images: torch.Tensor, p: float = 0.5) -> torch.Tensor
     return result
 
 
+def random_stroke_batch(images: torch.Tensor, p: float = 0.6,
+                        kmin: int = 3, kmax: int = 7) -> torch.Tensor:
+    """
+    强笔画增强：用可变的形态学核宽随机加粗/变细笔画。
+
+    和 random_thickness_batch 的区别：
+        那个只用 3×3 核（±1 像素），对 EMNIST 那种粗笔画够用，
+        但模拟不了「鼠标细线」——实测把汉字测试图按真实画板笔宽变细之后，
+        汉字模型从 98.4% 掉到 53%，41% 的汉字会被当成 ASCII 字母（骏→M）。
+        这里把核宽做成 3~7 可变，覆盖更宽的笔宽分布。
+
+    注意：腐蚀会吃掉细小笔画（点、撇），这正是真实细线书写的样子，
+    所以是有意义的增强，不是噪声。
+
+    参数:
+        images: (B, 1, H, W)，取值 0~1
+        p:      每张图被处理的概率
+        kmin:   最小核宽（奇数），3 表示 ±1 像素
+        kmax:   最大核宽（奇数）
+    返回:
+        同形状张量
+    """
+    if p <= 0:
+        return images
+    B = images.size(0)
+    pick = torch.rand(B, device=images.device) < p
+    if not pick.any():
+        return images
+
+    ks = [k for k in range(kmin | 1, (kmax | 1) + 1, 2)]   # 只取奇数
+    idx = pick.nonzero(as_tuple=True)[0]
+    out = images.clone()
+
+    for i in idx.tolist():
+        img = images[i:i + 1]
+        k = ks[torch.randint(len(ks), (1,)).item()]
+        sign = torch.randint(0, 3, (1,)).item()            # 0 变细 1 不变 2 变粗
+        if sign == 1:
+            continue
+        if sign == 2:
+            out[i:i + 1] = F.max_pool2d(img, k, stride=1, padding=k // 2)
+        else:
+            out[i:i + 1] = -F.max_pool2d(-img, k, stride=1, padding=k // 2)
+    return out
+
+
+def random_pen_batch(images: torch.Tensor, p: float = 0.6, up: int = 4,
+                     kmin: int = 3, kmax: int = 11) -> torch.Tensor:
+    """
+    模拟「真实画笔宽度」的增强：先放大到高分辨率改笔画，再降采样回原尺寸。
+
+    为什么不能直接在 48×48 上做形态学？
+        汉字测试图 48×48 上墨迹占比只有 6.3%，笔画宽约 1 像素。
+        对这种图做 3×3 以上的腐蚀等于直接把笔画抹掉（实测 k=5 时整字消失），
+        模型会学到"被毁掉的图"，微调后反而更差（73.9% vs 76.1%）。
+        真实情况是角色 B 在画板上以字高 8% 的笔宽书写（160px 字 → 12px 笔），
+        归一化到 40px 后笔画约 3 像素——**比数据集粗，不是细**。
+
+    做法：
+        1. 双线性放大 up 倍（48 → 192），二值化；
+        2. 用 k×k 最大池化加粗（模拟粗笔），小概率用最小池化变细；
+        3. 平均池化降回 48，得到≈真实笔宽的字形。
+
+    参数:
+        images: (B, 1, H, W)，取值 0~1
+        p:      每张图被处理的概率
+        up:     放大倍数，4 表示 48→192
+        kmin/kmax: 高分辨率下的核宽范围（奇数），11 对应约 3 像素笔宽
+    返回:
+        同形状张量
+    """
+    if p <= 0:
+        return images
+    B = images.size(0)
+    mask = torch.rand(B, device=images.device) < p
+    if not mask.any():
+        return images
+
+    with torch.no_grad():
+        big = F.interpolate(images, scale_factor=up, mode="bilinear",
+                            align_corners=False)
+        big = (big > 0.5).to(images.dtype)
+        out = big.clone()
+        ks = [k for k in range(kmin | 1, (kmax | 1) + 1, 2)]
+        for i in mask.nonzero(as_tuple=True)[0].tolist():
+            k = ks[torch.randint(len(ks), (1,)).item()]
+            sign = torch.randint(0, 4, (1,)).item()   # 0/1/2 加粗，3 变细
+            if sign == 3:
+                out[i:i + 1] = -F.max_pool2d(-big[i:i + 1], k, 1, k // 2)
+            else:
+                out[i:i + 1] = F.max_pool2d(big[i:i + 1], k, 1, k // 2)
+        small = F.avg_pool2d(out, up)
+
+    result = images.clone()
+    result[mask] = small[mask]
+    return result
+
+
 def random_erase_batch(images: torch.Tensor, p: float = 0.25) -> torch.Tensor:
     """
     随机擦除：以概率 p 抹掉一小块区域，逼模型别只盯某几笔。

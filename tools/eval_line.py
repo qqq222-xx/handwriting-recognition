@@ -31,7 +31,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[1] / "手写识别训练集"
 sys.path.insert(0, str(ROOT))
@@ -79,8 +79,45 @@ class Split:
 # 造整行图
 # ----------------------------------------------------------------------
 
+def _realistic_tile(img: Image.Image, pen_h: int, pen: float) -> Image.Image:
+    """
+    把数据集里的 48×48 字图改造成「鼠标手写」的样子。
+
+    为什么需要这一步？
+        数据集的字是 NIST 扫描件归一化来的，48×48 图上笔画宽度约占字高 16.7%
+        （README 实测：笔画半宽中位数 4 像素）。
+        而用户在画板上写字，笔宽是字高的 8%（app.py 里 pen width = 字高×8%），
+        归一化到 48×48 之后笔画只剩一半粗——分布明显偏细。
+        实测这就是「赖骏壕」里「骏」被认成 M 的直接原因：
+        汉字模型在细笔画上退化，吐出 ASCII 类（它的 3755 个类里混了 171 个 ASCII）。
+
+    做法：
+        先按 pen_h 放大（保持笔画比例不变），再对黑字做形态学腐蚀把笔画变细，
+        得到约等于真实笔宽的图。--erode 0.08 大约对应 8% 字高的笔宽。
+
+    参数:
+        img:    白底黑字的字图（已裁到墨迹边界）
+        pen_h:  放大后的字高（画板上的真实字高，默认 160）
+        pen:    笔画调整量，正=加粗 负=变细 0=不变（核大小 = |pen|*pen_h）
+    返回:
+        改造后的 PIL 图
+    """
+    w = max(1, int(round(img.width * pen_h / max(img.height, 1))))
+    big = img.resize((w, pen_h), Image.LANCZOS)
+    big = big.point(lambda v: 0 if v < 128 else 255)      # 二值化成纯黑白
+    if pen:
+        k = max(1, int(round(abs(pen) * pen_h)))
+        if k % 2 == 0:
+            k += 1
+        # 白底黑字：MinFilter 让黑色扩张（加粗），MaxFilter 让黑色收缩（变细）
+        big = big.filter(ImageFilter.MinFilter(k) if pen > 0
+                         else ImageFilter.MaxFilter(k))
+    return big
+
+
 def make_line(items: list[tuple[Split, int]], rng: random.Random,
-              gap: int = 12) -> tuple[Image.Image, str]:
+              gap: int = 12, pen_h: int = 0, pen: float = 0.0
+              ) -> tuple[Image.Image, str]:
     """
     把若干个字横着贴成一行，模拟用户写在画板上的一行字。
 
@@ -94,6 +131,8 @@ def make_line(items: list[tuple[Split, int]], rng: random.Random,
     参数:
         items: [(数据集, 类别下标), ...] 每个元素是一个字
         gap:   两个字墨迹之间的空隙像素（画板上的字距，默认 12）
+        pen_h: >0 时进入「真实手写」模式，把字放大到 pen_h 像素高
+        pen:   真实手写模式下的笔画调整量（见 _realistic_tile）
     返回:
         (整行 PIL 图, 真值字符串)
     """
@@ -106,11 +145,15 @@ def make_line(items: list[tuple[Split, int]], rng: random.Random,
         bbox = img.getbbox()
         if bbox:
             img = img.crop(bbox)
+        if pen_h > 0:
+            img = _realistic_tile(img, pen_h, pen)
         tiles.append(img)
         text += split.classes[label_id]
     if not tiles:
         return None, ""
 
+    scale = pen_h / IMG if pen_h > 0 else 1.0
+    gap = int(round(gap * scale))
     gaps = [max(4, gap + rng.randint(-3, 3)) for _ in range(len(tiles) - 1)]
     width = sum(t.width for t in tiles) + sum(gaps) + 2 * PAD
     height = max(t.height for t in tiles) + 2 * PAD
@@ -127,7 +170,8 @@ def make_line(items: list[tuple[Split, int]], rng: random.Random,
 
 def build_cases(rng: random.Random, kinds: list[str], per_kind: int,
                 latin: Split, chinese: Split,
-                min_chars: int = 3, max_chars: int = 6) -> list[dict]:
+                min_chars: int = 3, max_chars: int = 6,
+                pen_h: int = 0, pen: float = 0.0) -> list[dict]:
     """按类别造评测用例：纯汉字行 / 纯字母数字行 / 中英混写行。"""
     cases = []
     for kind in kinds:
@@ -144,7 +188,7 @@ def build_cases(rng: random.Random, kinds: list[str], per_kind: int,
                         items.append((chinese, rng.choice(chinese.cjk_ids)))
                     else:
                         items.append((latin, rng.choice(latin.other_ids)))
-            line, truth = make_line(items, rng)
+            line, truth = make_line(items, rng, pen_h=pen_h, pen=pen)
             if line is None:
                 continue
             cases.append({"kind": kind, "img": line, "truth": truth})
@@ -190,16 +234,41 @@ def apply_ablation(names: list[str]) -> list[str]:
 # ----------------------------------------------------------------------
 
 def run(cases: list[dict], task: str, gap_ratio: float, tta: bool,
-        show_errors: int = 8) -> dict:
+        show_errors: int = 8, chinese_models: list = None) -> dict:
     rec = Api.__new__(Api)                    # 不跑 __init__，免得触发后台自优化
     rec.chinese = Model("chinese")
     rec.latin = Model("latin")
+
+    # --chinese-models：把中文模型换成指定的一批（等权集成）
+    if chinese_models:
+        import torch as _t
+        from common import model_from_ckpt as _mfc
+        nets, names, paths = [], [], []
+        for mp in chinese_models:
+            _ck = _t.load(mp, map_location="cpu", weights_only=False)
+            _net = _mfc(_ck)
+            _net.load_state_dict(_ck["state_dict"])
+            _net.to(rec.chinese.device).eval()
+            if not nets:
+                rec.chinese.classes = _ck["classes"]
+                rec.chinese.size = int(_ck.get("input_size", 48))
+                rec.chinese.body = int(round(rec.chinese.size * 0.83))
+            nets.append(_net)
+            names.append(Path(mp).name)
+            paths.append(Path(mp))
+        rec.chinese.models = nets
+        rec.chinese.model = nets[0]
+        rec.chinese.model_names = names
+        rec.chinese.model_paths = paths
+        rec.chinese.weights = [1.0 / len(nets)] * len(nets)
+        print(f"  中文模型已替换为 {len(nets)} 个：{', '.join(names)}")
     print(f"  模型：chinese={'就绪' if rec.chinese.ready else '缺失'}"
           f" / latin={'就绪' if rec.latin.ready else '缺失'}"
           f"  (latin {len(rec.latin.models)} 个成员, chinese {len(rec.chinese.models)} 个)")
 
     stat = {k: {"lines": 0, "chars": 0, "char_ok": 0, "line_ok": 0, "seg_bad": 0}
             for k in ("chinese", "latin", "mixed")}
+    ascii_steal = {"chars": 0, "cjk_truth": 0, "stolen": 0}
     errors = []
     elapsed = []
 
@@ -215,6 +284,15 @@ def run(cases: list[dict], task: str, gap_ratio: float, tta: bool,
         for i, ch in enumerate(truth):
             if i < len(pred) and pred[i] == ch:
                 s["char_ok"] += 1
+
+        # 统计「汉字真值被判成非汉字」的次数——这就是 ASCII 抢位（骏→M）的量化指标
+        for i, ch in enumerate(truth):
+            if not Api._is_cjk(ch):
+                continue
+            ascii_steal["cjk_truth"] += 1
+            if i < len(pred) and pred[i] and not Api._is_cjk(pred[i]):
+                ascii_steal["stolen"] += 1
+
         if pred == truth:
             s["line_ok"] += 1
         if len(pred) != len(truth):
@@ -227,7 +305,8 @@ def run(cases: list[dict], task: str, gap_ratio: float, tta: bool,
         for k in total:
             total[k] += s[k]
 
-    return {"stat": stat, "total": total, "errors": errors, "elapsed": elapsed}
+    return {"stat": stat, "total": total, "errors": errors, "elapsed": elapsed,
+            "ascii_steal": ascii_steal}
 
 
 def fmt(report: dict, kinds: list[str]) -> str:
@@ -268,6 +347,18 @@ def main() -> None:
     ap.add_argument("--no-auto-gap", action="store_true",
                     help="关掉自动字距（只按滑块值切一次）")
     ap.add_argument("--save", default="", help="把结果写成 json 的路径")
+    ap.add_argument("--chinese-models", default="",
+                    help="逗号分隔的中文模型路径列表，多个时按等权概率平均（集成）")
+    ap.add_argument("--models-dir", default="",
+                    help="换一个模型目录（里面要有 latin_cnn.pt / chinese_cnn.pt），"
+                         "用于 A/B 对比不同模型，不动生产模型")
+    ap.add_argument("--realistic", action="store_true",
+                    help="真实手写模式：把字放大到画板字号并变细笔画，"
+                         "模拟鼠标书写（复现「骏→M」这类分布偏移）")
+    ap.add_argument("--pen-h", type=int, default=160,
+                    help="真实手写模式下的字高像素（默认 160，约等于画板实际字高）")
+    ap.add_argument("--pen", type=float, default=0.08,
+                    help="真实手写模式下笔画腐蚀比例（默认 0.08 ≈ 8%% 字高的笔宽）")
     ap.add_argument("--ctx-unsure", type=float, default=None,
                     help="覆盖 Api.CTX_ALT_UNSURE（整行语境兜底档门槛）；设 1.0 等于关掉兜底档")
     ap.add_argument("--ctx-sure", type=float, default=None,
@@ -287,13 +378,23 @@ def main() -> None:
     print(f"语境门槛：常规档 alt≥{Api.CTX_ALT_SURE} / 兜底档 conf<{Api.CTX_CONF_UNSURE}"
           f" 且 alt≥{Api.CTX_ALT_UNSURE}")
 
+    # --models-dir：换模型目录做 A/B，不影响生产模型
+    if args.models_dir:
+        import app as app_mod
+        app_mod.MODELS = Path(args.models_dir)
+        print(f"模型目录已切换到：{args.models_dir}")
+
     rng = random.Random(args.seed)
     latin, chinese = Split("latin"), Split("chinese")
     cases = build_cases(rng, kinds, args.lines, latin, chinese,
-                        min_chars=args.min_chars, max_chars=args.max_chars)
+                        min_chars=args.min_chars, max_chars=args.max_chars,
+                        pen_h=args.pen_h if args.realistic else 0,
+                        pen=args.pen if args.realistic else 0.0)
 
     print(f"用例：{len(cases)} 行  task={args.task}  gap_ratio={args.gap}"
-          f"  tta={not args.no_tta}")
+          f"  tta={not args.no_tta}"
+          + (f"  真实手写模式：字高 {args.pen_h}px，笔画调整 {args.pen:+.2f}"
+             if args.realistic else "  合成行（数据集原图）"))
     print(f"关掉的规则：{off or '无（全部启用）'}")
 
     # --no-tta 时临时把推理函数换成 tta=False 的包装
@@ -303,9 +404,15 @@ def main() -> None:
         app_mod.Model.predict_many = lambda self, images, k=5, tta=True: \
             orig(self, images, k=k, tta=False)
 
-    report = run(cases, args.task, args.gap, not args.no_tta)
+    report = run(cases, args.task, args.gap, not args.no_tta,
+                 chinese_models=[x.strip() for x in args.chinese_models.split(',') if x.strip()])
     print()
     print(fmt(report, kinds))
+
+    st = report.get("ascii_steal") or {}
+    if st.get("cjk_truth"):
+        print(f"\nASCII 抢位：{st['stolen']}/{st['cjk_truth']} 个汉字被认成非汉字"
+              f"（{st['stolen']/st['cjk_truth']*100:.2f}%）")
 
     el = sorted(report["elapsed"])
     if el:

@@ -15,6 +15,16 @@ hwr_raw_半截下载_可删/
 手写识别训练集_提交包/
 _新包/
 *.zip
+dataset_压缩包/
+
+# ---- 队友的交付物（各人单独提交，不进本仓库）----
+_C交付/
+_alt_*/
+_real_probe/
+_aug_probe/
+
+# ---- 临时探查脚本（tools/_*.py 是调试用的，不纳入版本管理）----
+tools/_*.py
 
 # ---- 课程材料（老师提供的题目文件，不宜公开再分发）----
 人工智能基础_26271_期末考核及要求.docx
@@ -25,6 +35,8 @@ _新包/
 !手写识别训练集/models/latin_cnn.pt
 !手写识别训练集/models/latin_cnn_cap8000.pt
 !手写识别训练集/models/chinese_cnn.pt
+# 书写介质自适应的「粗笔画」生产模型：app.py 的 ROUTE_MODELS 用它，必须随包
+!手写识别训练集/models/chinese_cnn_stroke2.pt
 
 # ---- 运行时产物 ----
 __pycache__/

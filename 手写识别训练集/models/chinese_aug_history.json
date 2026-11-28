@@ -1,0 +1,14 @@
+[
+  {
+    "epoch": 1,
+    "loss": 1.1542,
+    "clean_top1": 0.979578,
+    "seconds": 50.7
+  },
+  {
+    "epoch": 2,
+    "loss": 1.0983,
+    "clean_top1": 0.981313,
+    "seconds": 48.7
+  }
+]

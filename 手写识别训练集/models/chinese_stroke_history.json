@@ -1,0 +1,20 @@
+[
+  {
+    "epoch": 1,
+    "loss": 2.3289,
+    "clean_top1": 0.975507,
+    "clean_top5": 0.998532,
+    "thin_top1": 0.072811,
+    "thin_top5": 0.135478,
+    "seconds": 109.6
+  },
+  {
+    "epoch": 2,
+    "loss": 2.1683,
+    "clean_top1": 0.97811,
+    "clean_top5": 0.998799,
+    "thin_top1": 0.097437,
+    "thin_top5": 0.174119,
+    "seconds": 111.8
+  }
+]
